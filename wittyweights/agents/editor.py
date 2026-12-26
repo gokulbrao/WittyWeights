@@ -21,6 +21,34 @@ class EditorAgent:
     def _count_words(self, text: str) -> int:
         return len(text.split())
 
+    def _extract_clean_body(self, text: str, max_sentences: int = 2, max_chars: int = 500) -> str:
+        """Return up to max_sentences complete sentences within max_chars without mid-word truncation."""
+        normalized = " ".join(text.split())
+        if not normalized:
+            return ""
+
+        sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9(\[\"'])", normalized)
+        selected: List[str] = []
+        current_len = 0
+
+        for sentence in sentences[:max_sentences]:
+            added_len = len(sentence) + (1 if selected else 0)
+            if current_len + added_len <= max_chars:
+                selected.append(sentence)
+                current_len += added_len
+            else:
+                break
+
+        if selected:
+            return " ".join(selected)
+
+        # Single oversized sentence fallback: trim on a word boundary
+        cutoff = max(1, max_chars - 3)
+        truncated = normalized[:cutoff]
+        if " " in truncated:
+            truncated = truncated.rsplit(" ", 1)[0]
+        return f"{truncated.rstrip(' ,;:-')}..."
+
     def edit_story(self, ranked: RankedStory) -> EditedStory:
         pitch = ranked.pitch
         headline_lower = pitch.headline.lower()
@@ -156,7 +184,7 @@ class EditorAgent:
         # Fallback
         else:
             headline = pitch.headline.strip()
-            body = pitch.draft_summary[:240].strip()
+            body = self._extract_clean_body(pitch.draft_summary, max_sentences=2, max_chars=500)
             takeaway = ranked.challenger_eval.second_order_impact
             beat_label = pitch.beat.replace("_", " ").title()
             media_badge = "Technical Report"

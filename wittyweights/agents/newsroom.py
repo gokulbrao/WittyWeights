@@ -24,8 +24,12 @@ class NewsroomDebateCoordinator:
     4. Flexibly selects the Top 5 stories based on composite score & priority weighting
     """
 
-    def __init__(self):
+    INSURANCE_PRIORITY_BONUS = 0.03
+    MAX_PER_BEAT = 2
+
+    def __init__(self, max_per_beat: int = MAX_PER_BEAT):
         self.so_what_agent = SoWhatAgent()
+        self.max_per_beat = max_per_beat
 
     def _generate_peer_challenge(
         self,
@@ -91,9 +95,9 @@ class NewsroomDebateCoordinator:
             peer_challenge = self._generate_peer_challenge(pitch, eval_data)
 
             # Priority Weighting:
-            # Insurance use cases get a priority bonus (+0.07) so they naturally compete
-            # aggressively for top spots, but slots remain completely flexible.
-            insurance_priority_bonus = 0.07 if pitch.beat == "insurance_fintech" else 0.0
+            # Insurance receives a modest tie-breaker bonus (+0.03) while soft beat caps
+            # keep all three beats competitive in the Top 5.
+            insurance_priority_bonus = self.INSURANCE_PRIORITY_BONUS if pitch.beat == "insurance_fintech" else 0.0
 
             # Composite Score:
             # 30% Beat Relevance + 45% Pragmatism/Evidence + 15% Debate Defense + Priority Bonus
@@ -116,19 +120,33 @@ class NewsroomDebateCoordinator:
                 )
             )
 
-        # Flexible Top 5 Selection: Sort purely by composite score
+        # Flexible Top 5 Selection with soft per-beat cap (max 2 per beat, overflow fallback)
         ranked_pool.sort(key=lambda s: s.composite_score, reverse=True)
 
-        top_5 = ranked_pool[:5]
+        top_5: List[RankedStory] = []
+        overflow: List[RankedStory] = []
         beat_breakdown: Dict[str, int] = {
             "systems_architecture": 0,
             "insurance_fintech": 0,
             "model_dev_optimization": 0
         }
 
+        for story in ranked_pool:
+            if len(top_5) < 5 and beat_breakdown[story.pitch.beat] < self.max_per_beat:
+                top_5.append(story)
+                beat_breakdown[story.pitch.beat] += 1
+            else:
+                overflow.append(story)
+
+        # Fill any remaining slots if fewer than 5 stories cleared the per-beat cap
+        for story in overflow:
+            if len(top_5) >= 5:
+                break
+            top_5.append(story)
+            beat_breakdown[story.pitch.beat] += 1
+
         for idx, story in enumerate(top_5, 1):
             story.rank = idx
             story.selected_for_top_5 = True
-            beat_breakdown[story.pitch.beat] += 1
 
         return top_5, evaluations, beat_breakdown
